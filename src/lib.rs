@@ -185,6 +185,9 @@ pub enum Error {
     /// sponsorship or ticket sale — a sponsor who already funded the event
     /// described this way should never have that description change.
     EventDetailsLocked = 35,
+    /// `add_tier` was called after the event's first sponsorship or ticket
+    /// sale — the tiers a buyer sees before paying can't change afterward.
+    TiersLocked = 36,
 }
 
 // ─── Contract events ──────────────────────────────────────────────────────────
@@ -234,6 +237,17 @@ pub struct TicketTransferred {
     pub from: Address,
     pub to: Address,
     pub ticket_id: u32,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TierAdded {
+    #[topic]
+    pub event_id: u32,
+    pub tier_index: u32,
+    pub name: String,
+    pub price: i128,
+    pub supply_cap: u32,
 }
 
 #[contractevent]
@@ -723,6 +737,59 @@ impl InowoContract {
         .publish(&env);
 
         Ok(ticket_id)
+    }
+
+    /// Organizer publishes an additional ticket tier before anyone has
+    /// sponsored the event or bought a ticket. Only while `Active` and
+    /// before the first contribution — same gating as `add_budget_line`,
+    /// so the tiers a buyer sees before paying can't change afterward.
+    /// Returns the new tier's index.
+    pub fn add_tier(
+        env: Env,
+        organizer: Address,
+        event_id: u32,
+        name: String,
+        price: i128,
+        supply_cap: u32,
+    ) -> Result<u32, Error> {
+        organizer.require_auth();
+
+        let event = load_event(&env, event_id)?;
+        if event.organizer != organizer {
+            return Err(Error::NotOrganizer);
+        }
+        if event.status != EventStatus::Active {
+            return Err(Error::EventNotActive);
+        }
+        if event.balance > 0 {
+            return Err(Error::TiersLocked);
+        }
+        if price <= 0 {
+            return Err(Error::InvalidTierPrice);
+        }
+        if supply_cap == 0 {
+            return Err(Error::InvalidSupplyCap);
+        }
+
+        let mut tiers = load_tiers(&env, event_id)?;
+        let tier_index = tiers.len();
+        tiers.push_back(TicketTier {
+            name: name.clone(),
+            price,
+            supply_cap,
+            tickets_sold: 0,
+        });
+        save(&env, &DataKey::Tiers(event_id), &tiers);
+
+        TierAdded {
+            event_id,
+            tier_index,
+            name,
+            price,
+            supply_cap,
+        }
+        .publish(&env);
+        Ok(tier_index)
     }
 
     /// Organizer corrects a tier's name, price, or supply cap before anyone

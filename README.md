@@ -178,6 +178,7 @@ Never hand-edit `bindings/src/index.ts`; CI regenerates it and fails if the comm
 | `create_event` | `organizer: Address, name: String, description: String, venue: String, date_unix: u64, funding_goal: i128, funding_deadline: u64, tiers: Vec<TierInput>` | `u32` (event ID) | Creates an event with one or more ticket tiers; `funding_deadline` must be in the future and on or before `date_unix` |
 | `sponsor_event` | `sponsor: Address, event_id: u32, amount: i128` | — | Contributes USDC to an event's escrow; never past the funding goal |
 | `buy_ticket` | `buyer: Address, event_id: u32, tier_index: u32` | `u32` (ticket ID) | Buys a ticket, paying the tier price in USDC; never past the funding goal |
+| `add_tier` | `organizer: Address, event_id: u32, name: String, price: i128, supply_cap: u32` | `u32` (tier index) | Publishes an additional ticket tier; only while `Active` and before the event's first sponsorship or ticket sale |
 | `update_tier` | `organizer: Address, event_id: u32, tier_index: u32, name: String, price: i128, supply_cap: u32` | — | Corrects a tier's name, price, or supply cap; only while `Active` and before that tier's first sale |
 | `update_event_details` | `organizer: Address, event_id: u32, name: String, description: String, venue: String` | — | Corrects an event's name, description, or venue; only while `Active` and before the first sponsorship or ticket sale |
 | `transfer_ticket` | `from: Address, event_id: u32, ticket_id: u32, to: Address` | — | Current owner hands an unused ticket to another address (active events only); refunds follow the ticket |
@@ -227,6 +228,7 @@ Every state change publishes a contract event, so indexers can follow an event's
 | `event_created` | `event_id`, `organizer` | `funding_goal`, `date_unix` | `create_event` |
 | `sponsored` | `event_id`, `sponsor` | `amount` | `sponsor_event` |
 | `ticket_purchased` | `event_id`, `buyer` | `ticket_id`, `tier_index`, `price` | `buy_ticket` |
+| `tier_added` | `event_id` | `tier_index`, `name`, `price`, `supply_cap` | `add_tier` |
 | `tier_updated` | `event_id` | `tier_index` | `update_tier` |
 | `event_details_updated` | `event_id` | — | `update_event_details` |
 | `ticket_transferred` | `event_id`, `from` | `to`, `ticket_id` | `transfer_ticket` |
@@ -296,6 +298,7 @@ Every function that can fail returns a typed error. On-chain, clients receive it
 | 33 | `TierLocked` | `update_tier` was called on a tier that already has a sale |
 | 34 | `FundingGoalExceeded` | A sponsorship or ticket sale would push the event's balance past its funding goal |
 | 35 | `EventDetailsLocked` | `update_event_details` was called after the event's first sponsorship or ticket sale |
+| 36 | `TiersLocked` | `add_tier` was called after the event's first sponsorship or ticket sale |
 
 ## Contributing
 

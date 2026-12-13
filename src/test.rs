@@ -533,6 +533,123 @@ fn test_zero_price_tier_rejected() {
 }
 
 #[test]
+fn test_add_tier_publishes_an_additional_tier() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (_, _, _, client) = setup(&env);
+    let organizer = Address::generate(&env);
+    // default_tiers has 2 tiers (General + VIP).
+    let event_id = create_test_event(&env, &client, &organizer);
+
+    let tier_index = client.add_tier(
+        &organizer,
+        &event_id,
+        &String::from_str(&env, "VIP+"),
+        &100_000_000_i128,
+        &5,
+    );
+
+    assert_eq!(tier_index, 2);
+    assert_eq!(client.tier_count(&event_id), 3);
+    let tier = client.get_tiers(&event_id).get(2).unwrap();
+    assert_eq!(tier.name, String::from_str(&env, "VIP+"));
+    assert_eq!(tier.price, 100_000_000_i128);
+    assert_eq!(tier.supply_cap, 5);
+    assert_eq!(tier.tickets_sold, 0);
+}
+
+#[test]
+fn test_add_tier_rejects_non_organizer() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (_, _, _, client) = setup(&env);
+    let organizer = Address::generate(&env);
+    let stranger = Address::generate(&env);
+    let event_id = create_test_event(&env, &client, &organizer);
+
+    let result = client.try_add_tier(
+        &stranger,
+        &event_id,
+        &String::from_str(&env, "VIP+"),
+        &100_000_000_i128,
+        &5,
+    );
+    assert_eq!(result.err(), Some(Ok(Error::NotOrganizer)));
+}
+
+#[test]
+fn test_add_tier_rejects_zero_price_and_zero_supply_cap() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (_, _, _, client) = setup(&env);
+    let organizer = Address::generate(&env);
+    let event_id = create_test_event(&env, &client, &organizer);
+
+    let bad_price = client.try_add_tier(
+        &organizer,
+        &event_id,
+        &String::from_str(&env, "VIP+"),
+        &0_i128,
+        &5,
+    );
+    assert_eq!(bad_price.err(), Some(Ok(Error::InvalidTierPrice)));
+
+    let bad_cap = client.try_add_tier(
+        &organizer,
+        &event_id,
+        &String::from_str(&env, "VIP+"),
+        &100_000_000_i128,
+        &0,
+    );
+    assert_eq!(bad_cap.err(), Some(Ok(Error::InvalidSupplyCap)));
+}
+
+#[test]
+fn test_add_tier_rejects_once_sponsored() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (_, token_admin, _, client) = setup(&env);
+    let organizer = Address::generate(&env);
+    let sponsor = Address::generate(&env);
+    token_admin.mint(&sponsor, &10_000_000_i128);
+    let event_id = create_test_event(&env, &client, &organizer);
+    client.sponsor_event(&sponsor, &event_id, &10_000_000_i128);
+
+    let result = client.try_add_tier(
+        &organizer,
+        &event_id,
+        &String::from_str(&env, "VIP+"),
+        &100_000_000_i128,
+        &5,
+    );
+    assert_eq!(result.err(), Some(Ok(Error::TiersLocked)));
+}
+
+#[test]
+fn test_add_tier_rejects_on_ended_event() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (_, _, _, client) = setup(&env);
+    let organizer = Address::generate(&env);
+    let event_id = create_test_event(&env, &client, &organizer);
+    client.end_event(&organizer, &event_id);
+
+    let result = client.try_add_tier(
+        &organizer,
+        &event_id,
+        &String::from_str(&env, "VIP+"),
+        &100_000_000_i128,
+        &5,
+    );
+    assert_eq!(result.err(), Some(Ok(Error::EventNotActive)));
+}
+
+#[test]
 fn test_update_tier_corrects_name_price_and_supply_cap() {
     let env = Env::default();
     env.mock_all_auths();
