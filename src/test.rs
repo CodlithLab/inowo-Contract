@@ -3695,3 +3695,77 @@ fn test_remove_budget_line_rejects_once_budget_is_locked() {
     let result = client.try_remove_budget_line(&organizer, &event_id, &line_id);
     assert_eq!(result.err(), Some(Ok(Error::BudgetLocked)));
 }
+
+#[test]
+fn test_budget_line_count_is_zero_for_a_freshly_created_event() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (_, _, _, client) = setup(&env);
+    let organizer = Address::generate(&env);
+
+    let event_id = create_test_event(&env, &client, &organizer);
+
+    assert_eq!(client.budget_line_count(&event_id), 0);
+}
+
+#[test]
+fn test_payout_count_is_zero_before_any_release_funds_call() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (_, _, _, client) = setup(&env);
+    let organizer = Address::generate(&env);
+
+    let event_id = create_test_event(&env, &client, &organizer);
+    assert_eq!(client.payout_count(&event_id), 0);
+
+    // The zero-state guarantee also holds once the event has been ended but
+    // no funds have been released from escrow yet.
+    client.end_event(&organizer, &event_id);
+    assert_eq!(client.payout_count(&event_id), 0);
+}
+
+#[test]
+fn test_tier_count_reflects_tiers_published_via_add_tier() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (_, _, _, client) = setup(&env);
+    let organizer = Address::generate(&env);
+    let event_id = create_test_event(&env, &client, &organizer);
+
+    // default_tiers publishes 2 tiers via create_event.
+    assert_eq!(client.tier_count(&event_id), 2);
+
+    client.add_tier(
+        &organizer,
+        &event_id,
+        &String::from_str(&env, "VIP+"),
+        &100_000_000_i128,
+        &5,
+    );
+
+    // tier_count must follow tiers published after creation, not just the
+    // initial ones from create_event.
+    assert_eq!(client.tier_count(&event_id), 3);
+}
+
+#[test]
+fn test_get_organizer_stats_is_all_zero_for_an_address_that_never_organized_anything() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (_, _, _, client) = setup(&env);
+    let stranger = Address::generate(&env);
+
+    let stats = client.get_organizer_stats(&stranger);
+    assert_eq!(stats.events_created, 0);
+    assert_eq!(stats.events_ended, 0);
+    assert_eq!(stats.events_cancelled, 0);
+    assert_eq!(stats.total_raised, 0);
+    assert_eq!(stats.total_released, 0);
+    assert_eq!(stats.total_refunded, 0);
+
+    assert_eq!(client.get_organizer_events(&stranger, &0, &50).len(), 0);
+}
