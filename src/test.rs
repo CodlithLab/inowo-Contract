@@ -961,19 +961,6 @@ fn test_get_organizer_nonexistent_event_fails() {
 }
 
 #[test]
-fn test_sponsor_count_returns_zero_with_no_sponsors() {
-    let env = Env::default();
-    env.mock_all_auths();
-
-    let (_, _, _, client) = setup(&env);
-    let organizer = Address::generate(&env);
-
-    let event_id = create_test_event(&env, &client, &organizer);
-
-    assert_eq!(client.sponsor_count(&event_id), 0);
-}
-
-#[test]
 fn test_sponsor_count_returns_correct_count_after_sponsorships() {
     let env = Env::default();
     env.mock_all_auths();
@@ -993,6 +980,20 @@ fn test_sponsor_count_returns_correct_count_after_sponsorships() {
 
     client.sponsor_event(&sponsor_b, &event_id, &200_000_000_i128);
     assert_eq!(client.sponsor_count(&event_id), 2);
+}
+
+#[test]
+fn test_sponsor_count_is_zero_for_a_freshly_created_event() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (_, _, _, client) = setup(&env);
+    let organizer = Address::generate(&env);
+
+    let event_id = create_test_event(&env, &client, &organizer);
+
+    // Freshly created, before any sponsorship: the count starts at zero.
+    assert_eq!(client.sponsor_count(&event_id), 0);
 }
 
 #[test]
@@ -2470,6 +2471,29 @@ fn test_sponsorship_storage_extends_ttl() {
 // ─── Tickets by owner ─────────────────────────────────────────────────────────
 
 #[test]
+fn test_owner_ticket_count_is_zero_for_an_address_that_never_bought_a_ticket() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (_, token_admin, _, client) = setup(&env);
+    let organizer = Address::generate(&env);
+    let alice = Address::generate(&env);
+    let stranger = Address::generate(&env);
+    token_admin.mint(&alice, &100_000_000_i128);
+    let event_id = create_test_event(&env, &client, &organizer);
+
+    // alice buys a ticket, so the event has activity to be zero against.
+    client.buy_ticket(&alice, &event_id, &0);
+
+    // A stranger who never interacted with the event starts at zero.
+    assert_eq!(client.owner_ticket_count(&event_id, &stranger), 0);
+    assert_eq!(
+        client.get_tickets_by_owner(&event_id, &stranger, &0, &50).len(),
+        0
+    );
+}
+
+#[test]
 fn test_buy_ticket_indexes_it_under_the_buyer() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2649,6 +2673,34 @@ fn test_get_tickets_by_owner_limit_is_capped_at_max_page() {
 
     let page = client.get_tickets_by_owner(&event_id, &alice, &0, &(MAX_OWNER_TICKET_PAGE + 10));
     assert_eq!(page.len(), MAX_OWNER_TICKET_PAGE);
+}
+
+#[test]
+fn test_get_tickets_by_owner_returns_an_empty_page_when_start_is_past_the_end() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (_, token_admin, _, client) = setup(&env);
+    let organizer = Address::generate(&env);
+    let alice = Address::generate(&env);
+    token_admin.mint(&alice, &100_000_000_i128);
+    let event_id = create_test_event(&env, &client, &organizer);
+    client.buy_ticket(&alice, &event_id, &0);
+
+    // One ticket in alice's history; start past the end returns an empty
+    // page, not an error — the same contract as get_sponsorships.
+    assert_eq!(
+        client
+            .get_tickets_by_owner(&event_id, &alice, &1, &50)
+            .len(),
+        0
+    );
+    assert_eq!(
+        client
+            .get_tickets_by_owner(&event_id, &alice, &1000, &50)
+            .len(),
+        0
+    );
 }
 
 #[test]
@@ -2902,6 +2954,25 @@ fn test_get_organizer_events_pagination_bounds() {
     assert_eq!(client.get_organizer_events(&organizer, &2, &2).len(), 1);
     assert_eq!(client.get_organizer_events(&organizer, &3, &2).len(), 0);
     assert_eq!(client.get_organizer_events(&organizer, &10, &2).len(), 0);
+}
+
+#[test]
+fn test_get_organizer_events_returns_an_empty_page_when_start_is_past_the_end() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (_, _, _, client) = setup(&env);
+    let organizer = Address::generate(&env);
+    let event_id = create_test_event(&env, &client, &organizer);
+
+    // One event created; start past the end returns an empty page, not an
+    // error — the same contract as get_sponsorships / get_tickets_by_owner.
+    assert_eq!(
+        client.get_organizer_events(&organizer, &0, &50),
+        vec![&env, event_id]
+    );
+    assert_eq!(client.get_organizer_events(&organizer, &1, &50).len(), 0);
+    assert_eq!(client.get_organizer_events(&organizer, &1000, &50).len(), 0);
 }
 
 #[test]
