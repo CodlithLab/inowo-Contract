@@ -2488,7 +2488,9 @@ fn test_owner_ticket_count_is_zero_for_an_address_that_never_bought_a_ticket() {
     // A stranger who never interacted with the event starts at zero.
     assert_eq!(client.owner_ticket_count(&event_id, &stranger), 0);
     assert_eq!(
-        client.get_tickets_by_owner(&event_id, &stranger, &0, &50).len(),
+        client
+            .get_tickets_by_owner(&event_id, &stranger, &0, &50)
+            .len(),
         0
     );
 }
@@ -2895,6 +2897,27 @@ fn test_organizer_stats_are_all_zero_for_an_unknown_organizer() {
     assert_eq!(client.get_organizer_events(&stranger, &0, &50).len(), 0);
 }
 
+#[test]
+fn test_total_released_is_zero_before_any_payouts_and_updates_after_each_release() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (_, token_admin, _, client) = setup(&env);
+    let organizer = Address::generate(&env);
+    let recipient = Address::generate(&env);
+    let event_id = ended_event_with_funds(&env, &client, &token_admin, &organizer, &recipient);
+
+    // Zero right after the event ends, before any release_funds call.
+    assert_eq!(client.total_released(&event_id), 0);
+
+    // Increases by exactly the first released amount.
+    client.release_funds(&organizer, &event_id, &0, &150_000_000_i128);
+    assert_eq!(client.total_released(&event_id), 150_000_000_i128);
+
+    // Increases again by exactly the second released amount.
+    client.release_funds(&organizer, &event_id, &0, &200_000_000_i128);
+    assert_eq!(client.total_released(&event_id), 350_000_000_i128);
+}
 #[test]
 fn test_organizer_stats_match_a_mixed_lifecycle_of_ended_and_cancelled_events() {
     let env = Env::default();
