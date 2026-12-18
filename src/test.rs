@@ -1639,6 +1639,31 @@ fn test_refund_sponsorship_returns_total_of_all_contributions() {
 }
 
 #[test]
+fn test_refund_sponsorship_resets_sponsor_running_total_to_zero() {
+    // Issue #70: get_sponsor_total must be exactly 0 after a successful refund.
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (_, token_admin, _, client) = setup(&env);
+    let organizer = Address::generate(&env);
+    let sponsor = Address::generate(&env);
+    token_admin.mint(&sponsor, &100_000_000_i128);
+
+    let event_id = create_test_event(&env, &client, &organizer);
+
+    // Two separate contributions so the running total is a sum, not a single entry.
+    client.sponsor_event(&sponsor, &event_id, &40_000_000_i128);
+    client.sponsor_event(&sponsor, &event_id, &10_000_000_i128);
+    assert_eq!(client.get_sponsor_total(&event_id, &sponsor), 50_000_000);
+
+    client.cancel_event(&organizer, &event_id);
+    client.refund_sponsorship(&sponsor, &event_id);
+
+    // The running total must reset to zero after the refund.
+    assert_eq!(client.get_sponsor_total(&event_id, &sponsor), 0);
+}
+
+#[test]
 fn test_refund_sponsorship_twice_or_by_non_sponsor_fails() {
     let env = Env::default();
     env.mock_all_auths();
@@ -1714,6 +1739,46 @@ fn test_all_refunds_return_every_stroop_collected() {
     for who in buyers.iter().chain(sponsors.iter()) {
         assert_eq!(token.balance(who), 200_000_000);
     }
+}
+
+#[test]
+fn test_refund_ticket_and_refund_sponsorship_on_same_cancelled_event_dont_interfere() {
+    // Issue #72: claiming a ticket refund and a sponsorship refund on the same
+    // cancelled event must not affect each other's amounts, and the event's
+    // balance must reach exactly zero once both have been claimed.
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (token_addr, token_admin, _, client) = setup(&env);
+    let token = TokenClient::new(&env, &token_addr);
+    let organizer = Address::generate(&env);
+    let sponsor = Address::generate(&env);
+    let buyer = Address::generate(&env);
+
+    // Sponsor contributes 30 USDC; buyer purchases one General ticket (1 USDC).
+    // Total in escrow: 31 USDC.
+    token_admin.mint(&sponsor, &300_000_000_i128);
+    token_admin.mint(&buyer, &10_000_000_i128);
+
+    let event_id = create_test_event(&env, &client, &organizer);
+    client.sponsor_event(&sponsor, &event_id, &300_000_000_i128);
+    let ticket_id = client.buy_ticket(&buyer, &event_id, &0); // 10_000_000 stroops
+    assert_eq!(client.get_balance(&event_id), 310_000_000);
+
+    client.cancel_event(&organizer, &event_id);
+
+    // Claim both refunds — order should not matter.
+    let sponsor_refund = client.refund_sponsorship(&sponsor, &event_id);
+    let ticket_refund = client.refund_ticket(&buyer, &event_id, &ticket_id);
+
+    // Each claimant gets back exactly what they put in.
+    assert_eq!(sponsor_refund, 300_000_000);
+    assert_eq!(ticket_refund, 10_000_000);
+    assert_eq!(token.balance(&sponsor), 300_000_000);
+    assert_eq!(token.balance(&buyer), 10_000_000);
+
+    // The event's balance must be exactly zero — no stroop left behind or over-refunded.
+    assert_eq!(client.get_balance(&event_id), 0);
 }
 
 // ─── Releasing funds ─────────────────────────────────────────────────────────
@@ -2924,6 +2989,19 @@ fn test_transfer_ticket_preserves_price_paid_across_multiple_hops() {
     let ticket = client.get_ticket(&event_id, &ticket_id);
     assert_eq!(ticket.owner, carol);
     assert_eq!(ticket.price_paid, original_price);
+    let recipient = Address::generate(&env);
+    let event_id = ended_event_with_funds(&env, &client, &token_admin, &organizer, &recipient);
+
+    // Zero right after the event ends, before any release_funds call.
+    assert_eq!(client.total_released(&event_id), 0);
+
+    // Increases by exactly the first released amount.
+    client.release_funds(&organizer, &event_id, &0, &150_000_000_i128);
+    assert_eq!(client.total_released(&event_id), 150_000_000_i128);
+
+    // Increases again by exactly the second released amount.
+    client.release_funds(&organizer, &event_id, &0, &200_000_000_i128);
+    assert_eq!(client.total_released(&event_id), 350_000_000_i128);
 }
 #[test]
 fn test_organizer_stats_match_a_mixed_lifecycle_of_ended_and_cancelled_events() {
