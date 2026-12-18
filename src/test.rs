@@ -1639,6 +1639,31 @@ fn test_refund_sponsorship_returns_total_of_all_contributions() {
 }
 
 #[test]
+fn test_refund_sponsorship_resets_sponsor_running_total_to_zero() {
+    // Issue #70: get_sponsor_total must be exactly 0 after a successful refund.
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (_, token_admin, _, client) = setup(&env);
+    let organizer = Address::generate(&env);
+    let sponsor = Address::generate(&env);
+    token_admin.mint(&sponsor, &100_000_000_i128);
+
+    let event_id = create_test_event(&env, &client, &organizer);
+
+    // Two separate contributions so the running total is a sum, not a single entry.
+    client.sponsor_event(&sponsor, &event_id, &40_000_000_i128);
+    client.sponsor_event(&sponsor, &event_id, &10_000_000_i128);
+    assert_eq!(client.get_sponsor_total(&event_id, &sponsor), 50_000_000);
+
+    client.cancel_event(&organizer, &event_id);
+    client.refund_sponsorship(&sponsor, &event_id);
+
+    // The running total must reset to zero after the refund.
+    assert_eq!(client.get_sponsor_total(&event_id, &sponsor), 0);
+}
+
+#[test]
 fn test_refund_sponsorship_twice_or_by_non_sponsor_fails() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2488,7 +2513,9 @@ fn test_owner_ticket_count_is_zero_for_an_address_that_never_bought_a_ticket() {
     // A stranger who never interacted with the event starts at zero.
     assert_eq!(client.owner_ticket_count(&event_id, &stranger), 0);
     assert_eq!(
-        client.get_tickets_by_owner(&event_id, &stranger, &0, &50).len(),
+        client
+            .get_tickets_by_owner(&event_id, &stranger, &0, &50)
+            .len(),
         0
     );
 }
