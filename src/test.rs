@@ -2488,7 +2488,9 @@ fn test_owner_ticket_count_is_zero_for_an_address_that_never_bought_a_ticket() {
     // A stranger who never interacted with the event starts at zero.
     assert_eq!(client.owner_ticket_count(&event_id, &stranger), 0);
     assert_eq!(
-        client.get_tickets_by_owner(&event_id, &stranger, &0, &50).len(),
+        client
+            .get_tickets_by_owner(&event_id, &stranger, &0, &50)
+            .len(),
         0
     );
 }
@@ -2895,6 +2897,34 @@ fn test_organizer_stats_are_all_zero_for_an_unknown_organizer() {
     assert_eq!(client.get_organizer_events(&stranger, &0, &50).len(), 0);
 }
 
+#[test]
+fn test_transfer_ticket_preserves_price_paid_across_multiple_hops() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (_, token_admin, _, client) = setup(&env);
+    let organizer = Address::generate(&env);
+    let alice = Address::generate(&env);
+    let bob = Address::generate(&env);
+    let carol = Address::generate(&env);
+    let (event_id, ticket_id) = event_with_ticket(&env, &client, &token_admin, &organizer, &alice);
+
+    // Record the original price before any transfer happens.
+    let original_price = client.get_ticket(&event_id, &ticket_id).price_paid;
+
+    // First hop: A -> B.
+    client.transfer_ticket(&alice, &event_id, &ticket_id, &bob);
+    assert_eq!(
+        client.get_ticket(&event_id, &ticket_id).price_paid,
+        original_price
+    );
+
+    // Second hop: B -> C.
+    client.transfer_ticket(&bob, &event_id, &ticket_id, &carol);
+    let ticket = client.get_ticket(&event_id, &ticket_id);
+    assert_eq!(ticket.owner, carol);
+    assert_eq!(ticket.price_paid, original_price);
+}
 #[test]
 fn test_organizer_stats_match_a_mixed_lifecycle_of_ended_and_cancelled_events() {
     let env = Env::default();
