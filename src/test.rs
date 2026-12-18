@@ -1716,6 +1716,46 @@ fn test_all_refunds_return_every_stroop_collected() {
     }
 }
 
+#[test]
+fn test_refund_ticket_and_refund_sponsorship_on_same_cancelled_event_dont_interfere() {
+    // Issue #72: claiming a ticket refund and a sponsorship refund on the same
+    // cancelled event must not affect each other's amounts, and the event's
+    // balance must reach exactly zero once both have been claimed.
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (token_addr, token_admin, _, client) = setup(&env);
+    let token = TokenClient::new(&env, &token_addr);
+    let organizer = Address::generate(&env);
+    let sponsor = Address::generate(&env);
+    let buyer = Address::generate(&env);
+
+    // Sponsor contributes 30 USDC; buyer purchases one General ticket (1 USDC).
+    // Total in escrow: 31 USDC.
+    token_admin.mint(&sponsor, &300_000_000_i128);
+    token_admin.mint(&buyer, &10_000_000_i128);
+
+    let event_id = create_test_event(&env, &client, &organizer);
+    client.sponsor_event(&sponsor, &event_id, &300_000_000_i128);
+    let ticket_id = client.buy_ticket(&buyer, &event_id, &0); // 10_000_000 stroops
+    assert_eq!(client.get_balance(&event_id), 310_000_000);
+
+    client.cancel_event(&organizer, &event_id);
+
+    // Claim both refunds — order should not matter.
+    let sponsor_refund = client.refund_sponsorship(&sponsor, &event_id);
+    let ticket_refund = client.refund_ticket(&buyer, &event_id, &ticket_id);
+
+    // Each claimant gets back exactly what they put in.
+    assert_eq!(sponsor_refund, 300_000_000);
+    assert_eq!(ticket_refund, 10_000_000);
+    assert_eq!(token.balance(&sponsor), 300_000_000);
+    assert_eq!(token.balance(&buyer), 10_000_000);
+
+    // The event's balance must be exactly zero — no stroop left behind or over-refunded.
+    assert_eq!(client.get_balance(&event_id), 0);
+}
+
 // ─── Releasing funds ─────────────────────────────────────────────────────────
 
 /// Creates an event, sponsors it with 60 USDC, sells one 1-USDC ticket, and
@@ -2488,7 +2528,9 @@ fn test_owner_ticket_count_is_zero_for_an_address_that_never_bought_a_ticket() {
     // A stranger who never interacted with the event starts at zero.
     assert_eq!(client.owner_ticket_count(&event_id, &stranger), 0);
     assert_eq!(
-        client.get_tickets_by_owner(&event_id, &stranger, &0, &50).len(),
+        client
+            .get_tickets_by_owner(&event_id, &stranger, &0, &50)
+            .len(),
         0
     );
 }
